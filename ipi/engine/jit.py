@@ -44,7 +44,7 @@ from functools import partial
 import numpy as np
 
 from ipi.utils import scheduler
-from ipi.utils.array_backend import backend
+from ipi.utils.array_backend import backend, device
 from ipi.utils.cudagraphs import GraphReplay
 from ipi.utils.jaxjit import JaxReplay
 from ipi.utils.jit import JitError
@@ -93,7 +93,16 @@ def unsupported(simulation, system):
         name = type(motion.barostat.thermostat).__name__
         return f"the thermostat '{name}' of the barostat"
     if len(motion.fixatoms_dof) > 0:
-        return "fixed atoms"
+        if backend() != "torch" or not device().startswith("cuda"):
+            return "fixed atoms outside the torch CUDA backend"
+        if type(motion.integrator) not in (NVEIntegrator, NVTIntegrator):
+            return "fixed atoms outside NVE/NVT"
+        if type(motion.thermostat) not in (Thermostat, ThermoNMGLE):
+            return "fixed atoms with this thermostat"
+        if type(motion.barostat) is not Barostat or len(system.nm.open_paths) > 0:
+            return "fixed atoms with a barostat or open paths"
+        if simulation.smotion is not None and type(simulation.smotion) is not Smotion:
+            return "fixed atoms with a motion of multiple systems"
     if len(system.nm.bosons) > 0:
         return "bosons"
     smotions = (Smotion, ReplicaExchange)

@@ -321,10 +321,17 @@ class DummyIntegrator:
         # calculate active dofs
         if len(self.fixatoms_dof) > 0:
             full_indices = np.arange(3 * self.beads.natoms)
-            # in the next line, we check whether the fixed indexes are in the full indexes and invert the boolean result with the tilde
-            self.activeatoms_mask = ~np.isin(full_indices, self.fixatoms_dof)
-        else:
-            self.activeatoms_mask = False
+            # Resolve the selection once, before CUDA graph capture. Boolean
+            # indexing has a data-dependent output size; host indices also
+            # require a host-to-device transfer when used with CUDA arrays.
+            active = np.flatnonzero(~np.isin(full_indices, self.fixatoms_dof))
+            self.active_dof = xp.asarray(active, dtype=xp.int64)
+            self.fixed_dof = xp.asarray(self.fixatoms_dof, dtype=xp.int64)
+            # Assign a device array: indexing assignment of a Python scalar
+            # would copy a host tensor during CUDA graph capture.
+            self.fixed_momenta_zeros = xp.zeros(
+                (self.beads.nbeads, len(self.fixatoms_dof)), dtype=xp.float64
+            )
 
         # total number of iteration in the inner-most MTS loop
         self.inmts_ = depend_value(
@@ -442,10 +449,9 @@ class DummyIntegrator:
             pnm = self.nm.pnm
             dynm3 = self.nm.dynm3
             self.ensemble.eens += (
-                0.5
-                * (pnm[:, self.fixatoms_dof] ** 2 / dynm3[:, self.fixatoms_dof]).sum()
+                0.5 * (pnm[:, self.fixed_dof] ** 2 / dynm3[:, self.fixed_dof]).sum()
             )
-            self.nm.pnm_[:, self.fixatoms_dof] = 0.0
+            self.nm.pnm_[:, self.fixed_dof] = self.fixed_momenta_zeros
 
 
 dproperties(
@@ -482,13 +488,12 @@ class NVEIntegrator(DummyIntegrator):
 
         # halfdt/alpha
         if len(self.fixatoms_dof) > 0:
-            self.beads.p_[:, self.activeatoms_mask] += (
-                self.forces.mts_forces[level].f[:, self.activeatoms_mask]
-                * self.pdt[level]
+            self.beads.p_[:, self.active_dof] += (
+                self.forces.mts_forces[level].f[:, self.active_dof] * self.pdt[level]
             )
             if level == 0 and self.ensemble.has_bias:  # adds bias in the outer loop
-                self.beads.p_[:, self.activeatoms_mask] += (
-                    self.bias.f[:, self.activeatoms_mask] * self.pdt[level]
+                self.beads.p_[:, self.active_dof] += (
+                    self.bias.f[:, self.active_dof] * self.pdt[level]
                 )
         else:
             self.beads.p_ += self.forces.mts_forces[level].f * self.pdt[level]

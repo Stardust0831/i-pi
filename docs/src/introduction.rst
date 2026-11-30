@@ -529,6 +529,20 @@ calls are then part of the compiled steps, traced by ``jax.jit`` with JAX and
 recorded in the CUDA graphs with torch, and the other results it returns (e.g.
 the extras) are fixed in them.
 
+Fixed Cartesian degrees of freedom can be replayed with the torch CUDA
+backend for closed-path NVE and NVT with ``nm_gle``. This includes whole atoms
+(``fixatoms``) and individual coordinates (``fixatoms_dof``). The integer
+selections are created on the device when the integrator is bound, before
+capture; momentum constraints still act in normal modes and add the removed
+kinetic energy to ``ensemble.eens``. The selections are fixed for the lifetime
+of the bound integrator. See ``examples/features/fixed-dof-cuda-jit`` for a
+small harmonic example.
+
+Fixed-DOF JIT remains disabled for JAX, other thermostats, barostats, open
+paths and motions of multiple systems. The existing prohibition on combining
+fixed atoms with ``nm_gle_g`` is unchanged. This support does not change the
+physical treatment of fixed coordinates in eager dynamics.
+
 
 Licence and credits
 -------------------
